@@ -4,6 +4,10 @@ include:
       - '.gitlab-ci-github-status-updates.yml'
       - '.gitlab-ci-check-golang-lint.yml'
   - component: gitlab.com/Northern.tech/Mender/mendertesting/commit-lint@master
+  - component: gitlab.com/Northern.tech/Mender/mendertesting/publish-codecov@master
+    inputs:
+      coverage_file: coverage.txt
+      flag: unittests
 
 stages:
   - test
@@ -52,29 +56,3 @@ test:unit:
     reports:
       junit: test-results.xml
     when: always
-
-publish:unittests:
-  stage: publish
-  image: golang:1.23
-  tags:
-    - mender-qa-worker-generic-light
-  dependencies:
-    - test:unit
-
-  before_script:
-    # Install dependencies
-    - go install github.com/mattn/goveralls@v0.0.12
-    # Coveralls env variables:
-    #  According to https://docs.coveralls.io/supported-ci-services
-    #  we should set CI_NAME, CI_BUILD_NUMBER, etc. But according
-    #  to goveralls source code (https://github.com/mattn/goveralls)
-    #  many of these are not supported. Set CI_BRANCH,
-    #  and pass few others as command line arguments.
-    #  See also https://docs.coveralls.io/api-reference
-    - export CI_BRANCH=${CI_COMMIT_BRANCH}
-
-  script:
-    - goveralls
-      -coverprofile coverage.txt
-      -service gitlab-ci
-      -jobid $CI_PIPELINE_ID
