@@ -15,36 +15,46 @@
 package openssl
 
 /*
-#include "openssl/engine.h"
+#include "shim.h"
 */
 import "C"
 
 import (
+	"errors"
 	"fmt"
 	"runtime"
 	"unsafe"
 )
+
+// ErrEngineNotSupported is returned by the ENGINE functions when the OpenSSL
+// library does not provide the ENGINE API (OpenSSL >= 4.0). Use providers and
+// LoadPrivateKeyFromURI instead.
+var ErrEngineNotSupported = errors.New(
+	"ENGINE API is not supported by this OpenSSL version")
 
 type Engine struct {
 	e *C.ENGINE
 }
 
 func EngineById(name string) (*Engine, error) {
+	if C.X_ENGINE_SUPPORT == 0 {
+		return nil, ErrEngineNotSupported
+	}
 	cname := C.CString(name)
 	defer C.free(unsafe.Pointer(cname))
 	e := &Engine{
-		e: C.ENGINE_by_id(cname),
+		e: C.X_ENGINE_by_id(cname),
 	}
 	if e.e == nil {
 		return nil, fmt.Errorf("engine %s missing", name)
 	}
-	if C.ENGINE_init(e.e) == 0 {
-		C.ENGINE_free(e.e)
+	if C.X_ENGINE_init(e.e) == 0 {
+		C.X_ENGINE_free(e.e)
 		return nil, fmt.Errorf("engine %s not initialized", name)
 	}
 	runtime.SetFinalizer(e, func(e *Engine) {
-		C.ENGINE_finish(e.e)
-		C.ENGINE_free(e.e)
+		C.X_ENGINE_finish(e.e)
+		C.X_ENGINE_free(e.e)
 	})
 	return e, nil
 }

@@ -5,9 +5,12 @@
  * don't already exist.
  */
 
+#include <openssl/opensslv.h>
 #include <openssl/x509.h>
+#include <openssl/x509v3.h>
 
-#ifndef X509_CHECK_FLAG_ALWAYS_CHECK_SUBJECT
+#if !defined(X509_CHECK_FLAG_ALWAYS_CHECK_SUBJECT) && \
+	OPENSSL_VERSION_NUMBER < 0x10100000L
 
 /* portions from x509v3.h and v3_utl.c */
 /* Written by Dr Stephen N Henson (steve@openssl.org) for the OpenSSL
