@@ -14,12 +14,12 @@
 
 package openssl
 
-// #include "openssl/engine.h"
 // #include "shim.h"
 import "C"
 
 import (
 	"errors"
+	"fmt"
 	"io/ioutil"
 	"runtime"
 	"unsafe"
@@ -296,6 +296,9 @@ func (key *pKey) MarshalPKIXPublicKeyDER() (der_block []byte,
 // the id is a pkcs#11 URI https://tools.ietf.org/html/rfc7512#section-2.3
 // Engine comes from e.g.: e,err:=openssl.EngineById("pkcs11")
 func EngineLoadPrivateKey(e *Engine, id string) (PrivateKey, error) {
+	if C.X_ENGINE_SUPPORT == 0 {
+		return nil, ErrEngineNotSupported
+	}
 	if e == nil {
 		return nil, errors.New("ENGINE_load_private_key cannot be called with NULL engine")
 	}
@@ -303,7 +306,7 @@ func EngineLoadPrivateKey(e *Engine, id string) (PrivateKey, error) {
 	keyID := C.CString(id)
 	defer C.free(unsafe.Pointer(keyID))
 
-	key := C.ENGINE_load_private_key(e.e, keyID, nil, nil)
+	key := C.X_ENGINE_load_private_key(e.e, keyID)
 	if key == nil {
 		return nil, errors.New("cannot load private key, ENGINE_load_private_key error")
 	}
@@ -311,6 +314,46 @@ func EngineLoadPrivateKey(e *Engine, id string) (PrivateKey, error) {
 	// engine_ref trick inspired by the work of Renato Aguiar https://github.com/renatoaguiar
 	// it prevents the engine to be freed while we still use the key.
 	p := &pKey{key: key, engine_ref: e}
+	runtime.SetFinalizer(p, func(p *pKey) {
+		C.X_EVP_PKEY_free(p.key)
+	})
+	return p, nil
+}
+
+// ErrStoreNotSupported is returned by LoadPrivateKeyFromURI when the OpenSSL
+// library is older than 3.0.
+var ErrStoreNotSupported = errors.New(
+	"OSSL_STORE API requires OpenSSL 3.0 or newer")
+
+// LoadPrivateKeyFromURI loads a private key through the OSSL_STORE API, which
+// replaces EngineLoadPrivateKey on OpenSSL >= 3.0 (and is the only option on
+// OpenSSL >= 4.0). The uri may be a file path or any URI handled by a loaded
+// provider, e.g. a pkcs11 URI https://tools.ietf.org/html/rfc7512#section-2.3
+// when pkcs11-provider is enabled in the OpenSSL configuration.
+func LoadPrivateKeyFromURI(uri string) (PrivateKey, error) {
+	if C.X_OSSL_STORE_SUPPORT == 0 {
+		return nil, ErrStoreNotSupported
+	}
+
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+
+	curi := C.CString(uri)
+	defer C.free(unsafe.Pointer(curi))
+
+	C.ERR_clear_error()
+	key := C.X_OSSL_STORE_load_private_key(curi)
+	if key == nil {
+		if C.ERR_peek_error() == 0 {
+			// e.g. pkcs11-provider reports a failed login this way
+			return nil, errors.New("cannot load private key from URI: " +
+				"no private key found (wrong URI or PIN?)")
+		}
+		return nil, fmt.Errorf("cannot load private key from URI: %w",
+			errorFromErrorQueue())
+	}
+
+	p := &pKey{key: key}
 	runtime.SetFinalizer(p, func(p *pKey) {
 		C.X_EVP_PKEY_free(p.key)
 	})

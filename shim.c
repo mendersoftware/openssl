@@ -25,8 +25,21 @@
 #include <openssl/err.h>
 #include <openssl/evp.h>
 #include <openssl/ssl.h>
+#if OPENSSL_VERSION_MAJOR >= 3
+#include <openssl/store.h>
+#endif
 
 #include "_cgo_export.h"
+
+/*
+ * OpenSSL 4.0 removed the ENGINE API: <openssl/engine.h> still declares the
+ * functions, but libcrypto no longer provides them.
+ */
+#if OPENSSL_VERSION_MAJOR >= 4 || defined(OPENSSL_NO_ENGINE)
+#define X_HAVE_ENGINE 0
+#else
+#define X_HAVE_ENGINE 1
+#endif
 
 /*
  * Functions defined in other .c files
@@ -382,7 +395,9 @@ int X_shim_init() {
 	int rc = 0;
 
 	OPENSSL_config(NULL);
+#if X_HAVE_ENGINE
 	ENGINE_load_builtin_engines();
+#endif
 	SSL_load_error_strings();
 	SSL_library_init();
 	OpenSSL_add_all_algorithms();
@@ -480,7 +495,7 @@ const SSL_METHOD *X_SSLv23_method() {
 }
 
 const SSL_METHOD *X_SSLv3_method() {
-#ifndef OPENSSL_NO_SSL3_METHOD
+#if !defined(OPENSSL_NO_SSL3_METHOD) && OPENSSL_VERSION_MAJOR < 4
 	return SSLv3_method();
 #else
 	return NULL;
@@ -488,11 +503,16 @@ const SSL_METHOD *X_SSLv3_method() {
 }
 
 const SSL_METHOD *X_TLSv1_method() {
+#if OPENSSL_VERSION_MAJOR < 4
 	return TLSv1_method();
+#else
+	return NULL;
+#endif
 }
 
 const SSL_METHOD *X_TLSv1_1_method() {
-#if defined(TLS1_1_VERSION) && !defined(OPENSSL_SYSNAME_MACOSX)
+#if defined(TLS1_1_VERSION) && !defined(OPENSSL_SYSNAME_MACOSX) && \
+	OPENSSL_VERSION_MAJOR < 4
 	return TLSv1_1_method();
 #else
 	return NULL;
@@ -500,7 +520,8 @@ const SSL_METHOD *X_TLSv1_1_method() {
 }
 
 const SSL_METHOD *X_TLSv1_2_method() {
-#if defined(TLS1_2_VERSION) && !defined(OPENSSL_SYSNAME_MACOSX)
+#if defined(TLS1_2_VERSION) && !defined(OPENSSL_SYSNAME_MACOSX) && \
+	OPENSSL_VERSION_MAJOR < 4
 	return TLSv1_2_method();
 #else
 	return NULL;
@@ -800,3 +821,97 @@ long X_X509_get_version(const X509 *x) {
 int X_X509_set_version(X509 *x, long version) {
 	return X509_set_version(x, version);
 }
+
+/*
+ * ENGINE methods. They are stubs when the ENGINE API is unavailable, so that
+ * the library still links against OpenSSL >= 4.
+ */
+#if X_HAVE_ENGINE
+const int X_ENGINE_SUPPORT = 1;
+
+ENGINE *X_ENGINE_by_id(const char *id) {
+	return ENGINE_by_id(id);
+}
+
+int X_ENGINE_init(ENGINE *e) {
+	return ENGINE_init(e);
+}
+
+int X_ENGINE_finish(ENGINE *e) {
+	return ENGINE_finish(e);
+}
+
+int X_ENGINE_free(ENGINE *e) {
+	return ENGINE_free(e);
+}
+
+EVP_PKEY *X_ENGINE_load_private_key(ENGINE *e, const char *key_id) {
+	return ENGINE_load_private_key(e, key_id, NULL, NULL);
+}
+#else
+const int X_ENGINE_SUPPORT = 0;
+
+ENGINE *X_ENGINE_by_id(const char *id) {
+	return NULL;
+}
+
+int X_ENGINE_init(ENGINE *e) {
+	return 0;
+}
+
+int X_ENGINE_finish(ENGINE *e) {
+	return 0;
+}
+
+int X_ENGINE_free(ENGINE *e) {
+	return 0;
+}
+
+EVP_PKEY *X_ENGINE_load_private_key(ENGINE *e, const char *key_id) {
+	return NULL;
+}
+#endif
+
+/*
+ * Load a private key through the OSSL_STORE API (OpenSSL >= 3.0). The URI may
+ * be a file path or any scheme handled by a loaded provider, for example a
+ * "pkcs11:" URI (RFC 7512) when pkcs11-provider is configured.
+ */
+#if OPENSSL_VERSION_MAJOR >= 3
+const int X_OSSL_STORE_SUPPORT = 1;
+
+EVP_PKEY *X_OSSL_STORE_load_private_key(const char *uri) {
+	OSSL_STORE_CTX *ctx;
+	OSSL_STORE_INFO *info;
+	EVP_PKEY *pkey = NULL;
+
+	ctx = OSSL_STORE_open(uri, NULL, NULL, NULL, NULL);
+	if (ctx == NULL) {
+		return NULL;
+	}
+	/* A hint only: not every loader supports it, so ignore failures. */
+	OSSL_STORE_expect(ctx, OSSL_STORE_INFO_PKEY);
+
+	while (pkey == NULL && !OSSL_STORE_eof(ctx)) {
+		info = OSSL_STORE_load(ctx);
+		if (info == NULL) {
+			if (OSSL_STORE_error(ctx)) {
+				break;
+			}
+			continue;
+		}
+		if (OSSL_STORE_INFO_get_type(info) == OSSL_STORE_INFO_PKEY) {
+			pkey = OSSL_STORE_INFO_get1_PKEY(info);
+		}
+		OSSL_STORE_INFO_free(info);
+	}
+	OSSL_STORE_close(ctx);
+	return pkey;
+}
+#else
+const int X_OSSL_STORE_SUPPORT = 0;
+
+EVP_PKEY *X_OSSL_STORE_load_private_key(const char *uri) {
+	return NULL;
+}
+#endif

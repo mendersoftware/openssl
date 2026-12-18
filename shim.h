@@ -171,3 +171,15 @@ extern int X_X509_set_version(X509 *x, long version);
 
 /* PEM methods */
 extern int X_PEM_write_bio_PrivateKey_traditional(BIO *bio, EVP_PKEY *key, const EVP_CIPHER *enc, unsigned char *kstr, int klen, pem_password_cb *cb, void *u);
+
+/* ENGINE methods */
+extern const int X_ENGINE_SUPPORT;
+extern ENGINE *X_ENGINE_by_id(const char *id);
+extern int X_ENGINE_init(ENGINE *e);
+extern int X_ENGINE_finish(ENGINE *e);
+extern int X_ENGINE_free(ENGINE *e);
+extern EVP_PKEY *X_ENGINE_load_private_key(ENGINE *e, const char *key_id);
+
+/* OSSL_STORE methods */
+extern const int X_OSSL_STORE_SUPPORT;
+extern EVP_PKEY *X_OSSL_STORE_load_private_key(const char *uri);
